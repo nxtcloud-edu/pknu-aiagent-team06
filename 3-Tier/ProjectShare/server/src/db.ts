@@ -1,6 +1,13 @@
 import BetterSqlite3 from "better-sqlite3";
 import mysql from "mysql2/promise";
 import path from "path";
+import {
+  S3Client,
+  GetObjectCommand,
+  PutObjectCommand,
+  DeleteObjectCommand,
+  ListObjectsV2Command,
+} from "@aws-sdk/client-s3";
 import { ProjectInput } from "./validation";
 
 // ── Interface ──────────────────────────────────────────
@@ -248,6 +255,118 @@ async function createMysqlDB(): Promise<DB> {
   }
 }
 
+// ── S3 ─────────────────────────────────────────────────
+// projects/<id>.json 에 프로젝트 1개씩, meta/counter.json 에 마지막 id를 저장한다.
+// S3에는 트랜잭션이 없어서, 이 프로세스 안에서 쓰기를 한 줄로 직렬화한다.
+
+const PROJECT_PREFIX = "projects/";
+const COUNTER_KEY = "meta/counter.json";
+
+async function createS3DB(): Promise<DB> {
+  const bucket = process.env.S3_BUCKET;
+  if (!bucket) {
+    console.error("S3 설정 오류. 누락된 환경변수: S3_BUCKET");
+    return createDisconnectedDB();
+  }
+
+  const s3 = new S3Client({ region: process.env.AWS_REGION || "us-east-1" });
+  const keyOf = (id: number) => `${PROJECT_PREFIX}${id}.json`;
+
+  const readJson = async <T>(key: string): Promise<T | null> => {
+    try {
+      const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      return JSON.parse((await res.Body!.transformToString("utf-8")) as string) as T;
+    } catch (err) {
+      if ((err as { name?: string }).name === "NoSuchKey") return null;
+      throw err;
+    }
+  };
+  const writeJson = (key: string, data: unknown) =>
+    s3.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: JSON.stringify(data),
+        ContentType: "application/json; charset=utf-8",
+      }),
+    );
+
+  // 쓰기 직렬화 (같은 프로세스 내 read-modify-write 경합 방지)
+  let chain: Promise<unknown> = Promise.resolve();
+  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = chain.then(fn, fn);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+
+  try {
+    await s3.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }));
+    console.log("S3 연결 성공:", bucket);
+  } catch (error) {
+    console.error("S3 연결 실패:", error);
+    return createDisconnectedDB();
+  }
+
+  const getProject = async (id: number) => readJson<Project>(keyOf(id));
+
+  return {
+    async listProjects() {
+      const keys: string[] = [];
+      let token: string | undefined;
+      do {
+        const res = await s3.send(
+          new ListObjectsV2Command({
+            Bucket: bucket,
+            Prefix: PROJECT_PREFIX,
+            ContinuationToken: token,
+          }),
+        );
+        for (const o of res.Contents ?? []) if (o.Key) keys.push(o.Key);
+        token = res.NextContinuationToken;
+      } while (token);
+
+      const items = await Promise.all(keys.map((k) => readJson<Project>(k)));
+      return items.filter((p): p is Project => p !== null).sort((a, b) => b.id - a.id);
+    },
+    getProject,
+    insertProject: (input) =>
+      serial(async () => {
+        const counter = (await readJson<{ lastId: number }>(COUNTER_KEY)) ?? { lastId: 0 };
+        const id = counter.lastId + 1;
+        const project: Project = {
+          ...input,
+          id,
+          likes: 0,
+          views: 0,
+          createdAt: new Date().toISOString(),
+        };
+        await writeJson(keyOf(id), project);
+        await writeJson(COUNTER_KEY, { lastId: id });
+        return id;
+      }),
+    deleteProject: (id) =>
+      serial(async () => {
+        if (!(await getProject(id))) return false;
+        await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: keyOf(id) }));
+        return true;
+      }),
+    incrementViews: (id) =>
+      serial(async () => {
+        const p = await getProject(id);
+        if (p) await writeJson(keyOf(id), { ...p, views: p.views + 1 });
+      }),
+    changeLikes: (id, delta) =>
+      serial(async () => {
+        const p = await getProject(id);
+        if (!p) return null;
+        const likes = Math.max(p.likes + delta, 0);
+        await writeJson(keyOf(id), { ...p, likes });
+        return likes;
+      }),
+    isConnected: () => true,
+  };
+}
+
 // ── Disconnected (fallback) ────────────────────────────
 
 function createDisconnectedDB(): DB {
@@ -268,5 +387,7 @@ function createDisconnectedDB(): DB {
 export async function createDB(): Promise<DB> {
   const dbType = process.env.DB_TYPE || "sqlite";
   console.log("DB 타입:", dbType);
-  return dbType === "mysql" ? createMysqlDB() : createSqliteDB();
+  if (dbType === "mysql") return createMysqlDB();
+  if (dbType === "s3") return createS3DB();
+  return createSqliteDB();
 }
