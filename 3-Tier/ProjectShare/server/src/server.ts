@@ -21,7 +21,7 @@ import {
   fetchGitHubContext,
   compactHtml,
   buildPrompt,
-  generateMarkdown,
+  generateDocs,
   createRateLimiter,
   MAX_HTML_FILES,
 } from "./ai";
@@ -155,7 +155,7 @@ app.get(
 );
 
 // ── AI 요약 문서 생성 (Gemini) ──
-// 입력: GitHub 저장소 주소 및/또는 업로드해 둔 HTML 파일 → 출력: 마크다운 본문
+// 입력: GitHub 저장소 주소 및/또는 업로드해 둔 HTML 파일 → 출력: 마크다운 문서 2개(설계 및 구조 / 실행 방법)
 const aiPerIp = createRateLimiter(Number(process.env.AI_RATE_LIMIT_PER_HOUR) || 10, 60 * 60 * 1000);
 const aiGlobal = createRateLimiter(200, 60 * 60 * 1000);
 
@@ -218,12 +218,12 @@ app.post("/api/ai/summary", async (req: Request, res: Response) => {
       repoText,
       htmlDocs,
     });
-    const markdown = await generateMarkdown(prompt, {
+    const docs = await generateDocs(prompt, {
       apiKey,
       model: process.env.GEMINI_MODEL,
       baseUrl: process.env.GEMINI_BASE_URL,
     });
-    res.json({ markdown, used: { repo: !!repo, htmlFiles: htmlDocs.length } });
+    res.json({ design: docs.design, run: docs.run, used: { repo: !!repo, htmlFiles: htmlDocs.length } });
   } catch (error) {
     if (error instanceof AiError) return res.status(error.status).json({ error: error.message });
     console.error("AI 요약 오류:", error);
@@ -297,13 +297,13 @@ app.post("/api/projects", checkDB, async (req: Request, res: Response) => {
       if (!stored) {
         return res.status(400).json({ error: `업로드가 완료되지 않은 파일입니다: ${name}` });
       }
-      // 탭에 보여줄 파일 선택: manual 모드인 탭에 대한 지정만 저장한다
+      // 탭에 보여줄 위치 지정 (직접 선택 모드의 체크, 또는 AI 요약 문서처럼 위치가 정해진 파일).
+      // 탭이 꺼져 있어도 지정은 유지해, 그 파일이 다른 탭에 섞여 나오지 않게 한다.
       if (f.showIn !== undefined) {
         if (!Array.isArray(f.showIn) || !f.showIn.every((t: unknown) => (TAB_KEYS as readonly unknown[]).includes(t))) {
           return res.status(400).json({ error: "탭 표시 위치가 올바르지 않습니다" });
         }
-        const modes = result.value.tabs ?? { design: "auto", run: "auto" };
-        const keep = ([...new Set(f.showIn)] as TabKey[]).filter((t) => modes[t] === "manual");
+        const keep = [...new Set(f.showIn)] as TabKey[];
         if (keep.length) stored.showIn = keep;
       }
       if (f.cover === true) {

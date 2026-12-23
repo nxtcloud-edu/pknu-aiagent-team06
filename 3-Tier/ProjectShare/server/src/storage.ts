@@ -21,7 +21,7 @@ export interface StoredFile {
   contentType: string;
   /** 목록 카드에 쓸 대표 이미지 (이미지 파일 중 최대 1개, 없으면 첫 이미지를 쓴다) */
   cover?: boolean;
-  /** 직접 선택(manual) 모드인 탭에서 이 파일을 보여줄 위치 */
+  /** 이 파일을 보여줄 탭. 지정하면 자동 모드에서도 지정한 탭에만 표시된다 */
   showIn?: ("design" | "run")[];
 }
 

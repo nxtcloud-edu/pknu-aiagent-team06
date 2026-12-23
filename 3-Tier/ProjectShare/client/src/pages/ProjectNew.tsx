@@ -15,6 +15,8 @@ interface Item {
   order: string;
   /** 직접 선택 모드인 탭에 이 파일을 보여줄지 */
   pick: Record<TabKey, boolean>;
+  /** AI 요약 문서인 경우, 자동 모드에서도 이 탭에만 표시한다 */
+  aiTab?: TabKey;
 }
 
 const TAB_CONFIG: { key: TabKey; label: string; autoHint: string; manualHint: string }[] = [
@@ -79,7 +81,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   const [useHtml, setUseHtml] = useState(true);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMsg, setAiMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [aiItemId, setAiItemId] = useState<number | null>(null);
+  const [aiItemIds, setAiItemIds] = useState<number[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -103,13 +105,13 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
 
   const addFiles = (
     list: FileList | File[],
-    opts: { replacing?: number; pick?: Partial<Record<TabKey, boolean>> } = {},
+    opts: { replacing?: number; meta?: Partial<Item>[] } = {},
   ): number[] => {
     setFileError(null);
     const files = Array.from(list);
     let count = items.length - (opts.replacing ?? 0);
     const added: Item[] = [];
-    for (const f of files) {
+    for (const [idx, f] of files.entries()) {
       const kind = kindOfFile(f.name);
       if (!kind) {
         setFileError(`지원하지 않는 형식입니다: ${f.name}`);
@@ -125,7 +127,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
       }
       count++;
       const id = nextItemId++;
-      const item: Item = { id, name: f.name, size: f.size, kind, order: "", pick: { design: false, run: false, ...opts.pick }, snap: { status: "uploading", loaded: 0 } };
+      const item: Item = { id, name: f.name, size: f.size, kind, order: "", pick: { design: false, run: false }, snap: { status: "uploading", loaded: 0 }, ...opts.meta?.[idx] };
       added.push(item);
       uploaders.current.set(
         id,
@@ -179,12 +181,20 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
         return;
       }
       const base = (title.trim() || "프로젝트").replace(/[\\/:*?"<>|]/g, "").slice(0, 40) || "프로젝트";
-      const file = new File([data.markdown], `${base}-AI요약.md`, { type: "text/markdown" });
-      // 다시 만들면 이전에 만든 요약 문서를 교체한다. 설계 및 구조 탭을 직접 선택으로 쓰는 경우를 위해 기본 선택해 둔다
-      if (aiItemId !== null) removeItem(aiItemId);
-      const [newId] = addFiles([file], { replacing: aiItemId !== null ? 1 : 0, pick: { design: true } });
-      if (newId !== undefined) setAiItemId(newId);
-      setAiMsg({ ok: true, text: "요약 문서를 만들어 파일 목록에 추가했습니다. 업로드가 끝나면 등록할 수 있고, 상세 화면의 '설계 및 구조' 탭에서 볼 수 있습니다." });
+      const designFile = new File([data.design], `${base}-설계및구조.md`, { type: "text/markdown" });
+      const runFile = new File([data.run], `${base}-실행방법.md`, { type: "text/markdown" });
+      // 다시 만들면 이전에 만든 요약 문서 2개를 교체한다.
+      // 각 문서는 자기 탭에만 표시되고(aiTab), 직접 선택 모드의 체크 목록에서도 기본으로 선택해 둔다
+      aiItemIds.forEach(removeItem);
+      const ids = addFiles([designFile, runFile], {
+        replacing: aiItemIds.length,
+        meta: [
+          { aiTab: "design", pick: { design: true, run: false } },
+          { aiTab: "run", pick: { design: false, run: true } },
+        ],
+      });
+      setAiItemIds(ids);
+      setAiMsg({ ok: true, text: "요약 문서 2개(설계 및 구조, 실행 방법)를 파일 목록에 추가했습니다. 업로드가 끝나면 등록할 수 있고, 상세 화면의 각 탭에 자동으로 표시됩니다." });
     } catch (err) {
       console.error("AI 요약 중 오류:", err);
       setAiMsg({ ok: false, text: "서버와 연결할 수 없습니다." });
@@ -290,7 +300,10 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
             token: i.snap.result!.token,
             ...(i.id === coverId ? { cover: true } : {}),
             // 직접 선택 모드인 탭에서 고른 위치만 보낸다
-            showIn: (["design", "run"] as TabKey[]).filter((k) => tabModes[k] === "manual" && i.pick[k]),
+            // 직접 선택: 체크한 탭 / 그 외: AI 요약 문서만 자기 탭으로 고정(탭이 꺼져 있으면 어디에도 안 보임)
+            showIn: (["design", "run"] as TabKey[]).filter((k) =>
+              tabModes[k] === "manual" ? i.pick[k] : i.aiTab === k,
+            ),
           })),
           tabs: tabModes,
         }),
@@ -541,8 +554,8 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
           </section>
 
           <section className="form-card ai-card">
-            <h2>✨ AI 요약 문서 <span className="info-dot" title="Gemini가 GitHub 저장소 정보(README 등)와 업로드한 HTML 파일, 입력한 프로젝트 정보를 바탕으로 요약 문서(.md)를 만들어 첨부합니다.">ⓘ</span></h2>
-            <p className="muted tab-hint">저장소 주소나 실행 데모 HTML을 바탕으로 프로젝트 요약 문서(.md)를 만들어 파일로 바로 추가합니다.</p>
+            <h2>✨ AI 요약 문서 <span className="info-dot" title="Gemini가 GitHub 저장소 정보(README 등)와 업로드한 HTML 파일, 입력한 프로젝트 정보를 바탕으로 요약 문서(.md) 2개(설계 및 구조 / 실행 방법)를 만들어 첨부합니다.">ⓘ</span></h2>
+            <p className="muted tab-hint">저장소 주소나 실행 데모 HTML을 바탕으로 요약 문서(.md) 2개를 만들어 파일로 바로 추가합니다. 설계·구조 문서는 "설계 및 구조" 탭에, 실행 방법 문서는 "실행 방법" 탭에 각각 표시됩니다.</p>
             <p className="ai-note">
               요약에 쓰는 자료: 위에서 입력한 제목·카테고리·기술 스택·설명, GitHub 저장소의 README·설명·주 언어·루트 파일 목록,
               업로드한 HTML 파일(앞부분). 소스 코드는 읽지 않습니다. 자료에 없는 내용은 "명시되지 않음"으로 표시되며, 생성 후 내용을 확인하세요.
@@ -571,7 +584,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
               disabled={aiBusy || (!aiRepo && !aiHtml)}
               onClick={generateSummary}
             >
-              {aiBusy ? "요약 문서 만드는 중... (최대 1분)" : aiItemId !== null ? "✨ 요약 문서 다시 만들기" : "✨ 요약 문서 만들어 추가"}
+              {aiBusy ? "요약 문서 만드는 중... (최대 1분)" : aiItemIds.length ? "✨ 요약 문서 다시 만들기" : "✨ 요약 문서 2개 만들어 추가"}
             </button>
             {aiMsg && <p className={aiMsg.ok ? "ai-ok" : "error-text"}>{aiMsg.text}</p>}
           </section>

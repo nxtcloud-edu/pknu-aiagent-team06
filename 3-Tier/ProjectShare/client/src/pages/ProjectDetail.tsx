@@ -126,18 +126,17 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
     () => (project?.files ?? []).filter((f) => f.kind === "video" || f.kind === "image" || f.kind === "html"),
     [project],
   );
-  // 설계 및 구조 / 실행 방법 탭: 자동(기본)이면 파일 종류로 채우고, 직접 선택이면 고른 파일만, 사용 안 함이면 탭을 숨긴다
+  // 설계 및 구조 / 실행 방법 탭
+  // - 직접 선택: 고른 파일만
+  // - 자동(기본): 위치가 지정된 파일(예: AI 요약 문서)은 지정한 탭에만, 그 외는 파일 종류로 채움
+  // - 사용 안 함: 탭을 숨김
   const tabModes = project?.tabs ?? DEFAULT_TAB_MODES;
-  const pickedFor = (key: "design" | "run") =>
-    (project?.files ?? []).filter((f) => f.showIn?.includes(key));
-  const designFiles =
-    tabModes.design === "manual"
-      ? pickedFor("design")
-      : (project?.files ?? []).filter((f) => f.kind === "pdf" || f.kind === "doc");
-  const runFiles =
-    tabModes.run === "manual"
-      ? pickedFor("run")
-      : (project?.files ?? []).filter((f) => f.kind === "html");
+  const filesFor = (key: "design" | "run", isDefault: (f: ProjectFile) => boolean) =>
+    (project?.files ?? []).filter((f) =>
+      tabModes[key] === "manual" || f.showIn?.length ? !!f.showIn?.includes(key) : isDefault(f),
+    );
+  const designFiles = filesFor("design", (f) => f.kind === "pdf" || f.kind === "doc");
+  const runFiles = filesFor("run", (f) => f.kind === "html");
   const visibleTabs = TABS.filter(
     ([t]) => !((t === "design" && tabModes.design === "off") || (t === "run" && tabModes.run === "off")),
   );
