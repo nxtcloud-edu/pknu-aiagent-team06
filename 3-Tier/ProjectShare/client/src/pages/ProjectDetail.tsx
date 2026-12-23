@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  SERVER_URL, Project, ProjectFile, Thumb, KIND_ICON, formatSize, timeAgo, go,
+  SERVER_URL, Project, ProjectFile, Thumb, KIND_ICON, formatSize, timeAgo, go, DEFAULT_TAB_MODES,
 } from "../shared";
 import { renderMarkdown, plainText } from "../markdown";
 
@@ -85,11 +85,57 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
     () => (project?.files ?? []).filter((f) => f.kind === "video" || f.kind === "image" || f.kind === "html"),
     [project],
   );
-  const docs = useMemo(
-    () => (project?.files ?? []).filter((f) => f.kind === "pdf" || f.kind === "doc"),
-    [project],
+  // 설계 및 구조 / 실행 방법 탭: 자동(기본)이면 파일 종류로 채우고, 직접 선택이면 고른 파일만, 사용 안 함이면 탭을 숨긴다
+  const tabModes = project?.tabs ?? DEFAULT_TAB_MODES;
+  const pickedFor = (key: "design" | "run") =>
+    (project?.files ?? []).filter((f) => f.showIn?.includes(key));
+  const designFiles =
+    tabModes.design === "manual"
+      ? pickedFor("design")
+      : (project?.files ?? []).filter((f) => f.kind === "pdf" || f.kind === "doc");
+  const runFiles =
+    tabModes.run === "manual"
+      ? pickedFor("run")
+      : (project?.files ?? []).filter((f) => f.kind === "html");
+  const visibleTabs = TABS.filter(
+    ([t]) => !((t === "design" && tabModes.design === "off") || (t === "run" && tabModes.run === "off")),
   );
-  const htmlDemos = (project?.files ?? []).filter((f) => f.kind === "html");
+
+  const FILE_HINT: Record<ProjectFile["kind"], string> = {
+    pdf: "새 탭에서 열기",
+    doc: "다운로드",
+    html: "데모 페이지 열기",
+    image: "",
+    video: "",
+  };
+  // 이미지·동영상은 화면에서 바로 보여주고, 그 밖의 파일은 링크로 보여준다
+  const renderTabFile = (f: ProjectFile) => {
+    if (f.kind === "image") {
+      return (
+        <a key={f.url} className="tab-media" href={f.url} target="_blank" rel="noreferrer noopener">
+          <img src={f.url} alt={f.name} loading="lazy" />
+          <small>{f.name}</small>
+        </a>
+      );
+    }
+    if (f.kind === "video") {
+      return (
+        <div key={f.url} className="tab-media">
+          <video src={f.url} controls preload="metadata" />
+          <small>{f.name}</small>
+        </div>
+      );
+    }
+    return (
+      <a key={f.url} className="doc-item" href={f.url} target="_blank" rel="noreferrer noopener">
+        <span className={`file-icon kind-${f.kind}`}>{KIND_ICON[f.kind]}</span>
+        <span>
+          <strong>{f.name}</strong>
+          <small>{formatSize(f.size)} · {FILE_HINT[f.kind]}</small>
+        </span>
+      </a>
+    );
+  };
 
   if (status === "loading") return <p className="status">불러오는 중...</p>;
   if (status === "notfound" || status === "error" || !project) {
@@ -233,7 +279,7 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
           </div>
 
           <div className="tabs">
-            {TABS.map(([t, label]) => (
+            {visibleTabs.map(([t, label]) => (
               <button key={t} className={`tab ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
                 {label}
               </button>
@@ -264,27 +310,19 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
             {tab === "design" && (
               <>
                 <h2>설계 및 구조</h2>
-                {docs.length ? (
-                  <div className="doc-list">
-                    {docs.map((f) => (
-                      <a key={f.url} className="doc-item" href={f.url} target="_blank" rel="noreferrer noopener">
-                        <span className={`file-icon kind-${f.kind}`}>{KIND_ICON[f.kind]}</span>
-                        <span>
-                          <strong>{f.name}</strong>
-                          <small>{formatSize(f.size)} · {f.kind === "pdf" ? "새 탭에서 열기" : "다운로드"}</small>
-                        </span>
-                      </a>
-                    ))}
-                  </div>
+                {designFiles.length ? (
+                  <div className="doc-list">{designFiles.map(renderTabFile)}</div>
                 ) : (
-                  <p className="muted">등록된 설계 문서(PDF, 문서)가 없습니다.</p>
+                  <p className="muted">
+                    {tabModes.design === "manual" ? "선택한 파일이 없습니다." : "등록된 설계 문서(PDF, 문서)가 없습니다."}
+                  </p>
                 )}
               </>
             )}
             {tab === "run" && (
               <>
                 <h2>실행 방법</h2>
-                {project.demoUrl || project.repoUrl || htmlDemos.length ? (
+                {project.demoUrl || project.repoUrl || runFiles.length ? (
                   <div className="doc-list">
                     {project.demoUrl && (
                       <a className="doc-item" href={project.demoUrl} target="_blank" rel="noreferrer noopener">
@@ -292,12 +330,7 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
                         <span><strong>실행 데모</strong><small>{project.demoUrl}</small></span>
                       </a>
                     )}
-                    {htmlDemos.map((f) => (
-                      <a key={f.url} className="doc-item" href={f.url} target="_blank" rel="noreferrer noopener">
-                        <span className={`file-icon kind-html`}>{KIND_ICON.html}</span>
-                        <span><strong>{f.name}</strong><small>데모 페이지 열기</small></span>
-                      </a>
-                    ))}
+                    {runFiles.map(renderTabFile)}
                     {project.repoUrl && (
                       <a className="doc-item" href={project.repoUrl} target="_blank" rel="noreferrer noopener">
                         <span className="file-icon">⌥</span>

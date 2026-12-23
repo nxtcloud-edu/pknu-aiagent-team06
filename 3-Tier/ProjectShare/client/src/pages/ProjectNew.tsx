@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, DragEvent, KeyboardEvent } from "react";
 import {
   SERVER_URL, CATEGORIES, FileKind, KIND_ICON, KIND_LABEL, ACCEPT_BY_KIND,
-  MAX_FILE_SIZE, MAX_FILES, kindOfFile, formatSize,
+  MAX_FILE_SIZE, MAX_FILES, kindOfFile, formatSize, DEFAULT_TAB_MODES, TabKey, TabMode, TabModes,
 } from "../shared";
 import { Uploader, UploadSnapshot } from "../uploader";
 
@@ -13,7 +13,29 @@ interface Item {
   snap: UploadSnapshot;
   /** 상세 화면 표시 순서(선택 입력). 비어 있으면 업로드한 순서를 따른다 */
   order: string;
+  /** 직접 선택 모드인 탭에 이 파일을 보여줄지 */
+  pick: Record<TabKey, boolean>;
 }
+
+const TAB_CONFIG: { key: TabKey; label: string; autoHint: string; manualHint: string }[] = [
+  {
+    key: "design",
+    label: "설계 및 구조",
+    autoHint: "업로드한 PDF·문서가 자동으로 표시됩니다.",
+    manualHint: "이 탭에 보여줄 파일을 고르세요.",
+  },
+  {
+    key: "run",
+    label: "실행 방법",
+    autoHint: "실행 데모·저장소 링크와 업로드한 HTML 파일이 자동으로 표시됩니다.",
+    manualHint: "이 탭에 보여줄 파일을 고르세요. 실행 데모·저장소 링크는 항상 함께 표시됩니다.",
+  },
+];
+const MODE_OPTIONS: [TabMode, string][] = [
+  ["auto", "자동"],
+  ["off", "사용 안 함"],
+  ["manual", "직접 선택"],
+];
 
 // 상세 화면 갤러리에 나오는 파일 종류 (PDF/문서는 "설계 및 구조" 탭에 별도 표시)
 const GALLERY_KINDS: FileKind[] = ["video", "image", "html"];
@@ -51,6 +73,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   const [items, setItems] = useState<Item[]>([]);
   // 대표 이미지로 직접 고른 파일 (null이면 표시 순서상 첫 이미지가 자동으로 쓰인다)
   const [coverId, setCoverId] = useState<number | null>(null);
+  const [tabModes, setTabModes] = useState<TabModes>(DEFAULT_TAB_MODES);
   const [fileError, setFileError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -93,7 +116,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
       }
       count++;
       const id = nextItemId++;
-      const item: Item = { id, name: f.name, size: f.size, kind, order: "", snap: { status: "uploading", loaded: 0 } };
+      const item: Item = { id, name: f.name, size: f.size, kind, order: "", pick: { design: false, run: false }, snap: { status: "uploading", loaded: 0 } };
       added.push(item);
       uploaders.current.set(
         id,
@@ -118,6 +141,9 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
     setItems((prev) => prev.filter((it) => it.id !== id));
     setCoverId((c) => (c === id ? null : c));
   };
+
+  const togglePick = (id: number, key: TabKey) =>
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, pick: { ...it.pick, [key]: !it.pick[key] } } : it)));
 
   const setOrder = (id: number, value: string) => {
     const digits = value.replace(/\D/g, "").slice(0, 2); // 1~99
@@ -212,7 +238,10 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
             key: i.snap.result!.key,
             token: i.snap.result!.token,
             ...(i.id === coverId ? { cover: true } : {}),
+            // 직접 선택 모드인 탭에서 고른 위치만 보낸다
+            showIn: (["design", "run"] as TabKey[]).filter((k) => tabModes[k] === "manual" && i.pick[k]),
           })),
+          tabs: tabModes,
         }),
       });
       const data = await res.json();
@@ -458,6 +487,49 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
                 </div>
               </div>
             )}
+          </section>
+
+          <section className="form-card">
+            <h2>상세 화면 탭 구성 <span className="info-dot" title="기본은 자동입니다. 탭을 숨기거나, 보여줄 파일을 직접 고를 수 있습니다.">ⓘ</span></h2>
+            {TAB_CONFIG.map((t) => (
+              <div key={t.key} className="tab-config">
+                <div className="tab-config-head">
+                  <strong>{t.label}</strong>
+                  <div className="seg" role="radiogroup" aria-label={`${t.label} 탭 설정`}>
+                    {MODE_OPTIONS.map(([mode, label]) => (
+                      <label key={mode} className={`seg-opt ${tabModes[t.key] === mode ? "on" : ""}`}>
+                        <input
+                          type="radio"
+                          name={`tab-mode-${t.key}`}
+                          checked={tabModes[t.key] === mode}
+                          onChange={() => setTabModes({ ...tabModes, [t.key]: mode })}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <p className="muted tab-hint">
+                  {tabModes[t.key] === "auto" && t.autoHint}
+                  {tabModes[t.key] === "off" && "상세 화면에 이 탭이 나타나지 않습니다."}
+                  {tabModes[t.key] === "manual" && t.manualHint}
+                </p>
+                {tabModes[t.key] === "manual" &&
+                  (items.length === 0 ? (
+                    <p className="muted tab-hint">먼저 위에서 파일을 업로드하세요.</p>
+                  ) : (
+                    <div className="pick-list">
+                      {ordered.map((i) => (
+                        <label key={i.id} className="check-row">
+                          <input type="checkbox" checked={i.pick[t.key]} onChange={() => togglePick(i.id, t.key)} />
+                          <span className={`file-icon mini kind-${i.kind}`}>{KIND_ICON[i.kind]}</span>
+                          <span className="pick-name">{i.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ))}
+              </div>
+            ))}
           </section>
 
           {formError && <p className="error-text">{formError}</p>}

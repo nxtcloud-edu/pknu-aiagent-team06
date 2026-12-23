@@ -1,5 +1,13 @@
 export const CATEGORIES = ["게임", "웹", "앱", "시스템", "AI/ML", "기타"] as const;
 
+// 상세 화면의 "설계 및 구조"(design), "실행 방법"(run) 탭 구성
+// auto: 업로드한 파일에서 자동으로 채움(기본) / off: 탭을 숨김 / manual: 직접 고른 파일만 표시
+export const TAB_KEYS = ["design", "run"] as const;
+export type TabKey = (typeof TAB_KEYS)[number];
+export const TAB_MODES = ["auto", "off", "manual"] as const;
+export type TabMode = (typeof TAB_MODES)[number];
+export type TabModes = Record<TabKey, TabMode>;
+
 export interface ProjectInput {
   title: string;
   description: string;
@@ -9,6 +17,8 @@ export interface ProjectInput {
   demoUrl: string;
   thumbnailUrl: string;
   tags: string[];
+  /** 지정하지 않으면 두 탭 모두 auto */
+  tabs?: TabModes;
 }
 
 export const validateTitle = (v: unknown): string | null => {
@@ -65,6 +75,19 @@ export const validateTags = (v: unknown): string | null => {
   return null;
 };
 
+// 미지정이면 통과, 객체라면 각 탭 값은 auto/off/manual 중 하나여야 한다
+export const validateTabs = (v: unknown): string | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "object" || Array.isArray(v)) return "탭 설정 형식이 올바르지 않습니다";
+  for (const key of TAB_KEYS) {
+    const mode = (v as Record<string, unknown>)[key];
+    if (mode !== undefined && !(TAB_MODES as readonly unknown[]).includes(mode)) {
+      return `탭 설정은 ${TAB_MODES.join(", ")} 중 하나여야 합니다`;
+    }
+  }
+  return null;
+};
+
 export const validateProject = (
   body: any,
 ): { error: string } | { value: ProjectInput } => {
@@ -77,7 +100,8 @@ export const validateProject = (
     validateUrl(b.repoUrl, "저장소 주소") ||
     validateUrl(b.demoUrl, "데모 주소") ||
     validateUrl(b.thumbnailUrl, "썸네일 주소") ||
-    validateTags(b.tags);
+    validateTags(b.tags) ||
+    validateTabs(b.tabs);
   if (error) return { error };
 
   return {
@@ -90,6 +114,9 @@ export const validateProject = (
       demoUrl: b.demoUrl || "",
       thumbnailUrl: b.thumbnailUrl || "",
       tags: (b.tags ?? []).map((t: string) => t.trim()),
+      ...(b.tabs
+        ? { tabs: { design: b.tabs.design ?? "auto", run: b.tabs.run ?? "auto" } }
+        : {}),
     },
   };
 };

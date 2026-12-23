@@ -819,3 +819,23 @@ button:disabled {
 .order-preview { padding: 10px 14px; border-top: 1px solid var(--border); font-size: 13px; }
 .order-preview ol { margin: 6px 0 0; padding-left: 20px; }
 .order-preview li { word-break: break-all; }
+
+/* ── 상세 화면 탭 구성 (등록 화면) ── */
+.tab-config { padding: 12px 0; border-top: 1px solid var(--border); }
+.tab-config:first-of-type { border-top: none; padding-top: 4px; }
+.tab-config-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg-opt { padding: 6px 14px; font-size: 13px; cursor: pointer; color: var(--muted); border-left: 1px solid var(--border); }
+.seg-opt:first-child { border-left: none; }
+.seg-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.seg-opt.on { background: #eef0ff; color: var(--primary); font-weight: 700; }
+.seg-opt:focus-within { outline: 2px solid rgba(79, 70, 229, 0.35); outline-offset: -2px; }
+.tab-hint { margin: 8px 0 0; font-size: 13px; }
+.pick-list { margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; max-height: 220px; overflow-y: auto; }
+.pick-name { word-break: break-all; font-size: 14px; }
+.file-icon.mini { width: 26px; height: 26px; border-radius: 6px; font-size: 11px; }
+
+/* ── 상세 화면 탭 안의 이미지·동영상 ── */
+.tab-media { display: block; color: var(--text); text-decoration: none; }
+.tab-media img, .tab-media video { width: 100%; max-height: 420px; object-fit: contain; background: #0f1530; border-radius: 10px; display: block; }
+.tab-media small { display: block; margin-top: 6px; color: var(--muted); word-break: break-all; }

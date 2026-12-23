@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { createDB, DB } from "./db";
-import { validateProject } from "./validation";
+import { validateProject, TAB_KEYS, TabKey } from "./validation";
 import {
   createStorage,
   Storage,
@@ -34,6 +34,7 @@ const publicProject = async (p: Project) => ({
       size: f.size,
       kind: f.kind,
       cover: f.cover === true,
+      showIn: f.showIn ?? [],
       url: storage ? await storage.signUrl(f) : "",
     })),
   ),
@@ -177,6 +178,15 @@ app.post("/api/projects", checkDB, async (req: Request, res: Response) => {
       const stored = await storage!.describe(f.key, name);
       if (!stored) {
         return res.status(400).json({ error: `업로드가 완료되지 않은 파일입니다: ${name}` });
+      }
+      // 탭에 보여줄 파일 선택: manual 모드인 탭에 대한 지정만 저장한다
+      if (f.showIn !== undefined) {
+        if (!Array.isArray(f.showIn) || !f.showIn.every((t: unknown) => (TAB_KEYS as readonly unknown[]).includes(t))) {
+          return res.status(400).json({ error: "탭 표시 위치가 올바르지 않습니다" });
+        }
+        const modes = result.value.tabs ?? { design: "auto", run: "auto" };
+        const keep = ([...new Set(f.showIn)] as TabKey[]).filter((t) => modes[t] === "manual");
+        if (keep.length) stored.showIn = keep;
       }
       if (f.cover === true) {
         if (stored.kind !== "image") {

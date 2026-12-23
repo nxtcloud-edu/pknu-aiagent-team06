@@ -13,7 +13,15 @@ export interface ProjectFile {
   kind: FileKind;
   url: string;
   cover?: boolean;
+  /** 직접 선택(manual) 모드인 탭에서 이 파일을 보여줄 위치 */
+  showIn?: TabKey[];
 }
+
+// "설계 및 구조"(design), "실행 방법"(run) 탭: 자동 / 사용 안 함 / 직접 선택
+export type TabKey = "design" | "run";
+export type TabMode = "auto" | "off" | "manual";
+export type TabModes = Record<TabKey, TabMode>;
+export const DEFAULT_TAB_MODES: TabModes = { design: "auto", run: "auto" };
 
 export interface Project {
   id: number;
@@ -29,6 +37,8 @@ export interface Project {
   views: number;
   createdAt: string;
   files: ProjectFile[];
+  /** 없으면(예전 프로젝트) 두 탭 모두 자동 */
+  tabs?: TabModes;
 }
 
 export const MAX_FILE_SIZE = 500 * 1024 * 1024;

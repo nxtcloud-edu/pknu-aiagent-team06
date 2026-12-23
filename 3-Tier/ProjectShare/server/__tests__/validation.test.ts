@@ -7,6 +7,7 @@ import {
   validateCategory,
   validateTags,
   validateProject,
+  validateTabs,
 } from "../src/validation";
 
 describe("validateTitle", () => {
@@ -83,6 +84,22 @@ describe("validateTags", () => {
   });
 });
 
+describe("validateTabs", () => {
+  it("미지정은 통과", () => {
+    expect(validateTabs(undefined)).toBeNull();
+    expect(validateTabs(null)).toBeNull();
+    expect(validateTabs({})).toBeNull();
+  });
+  it("auto/off/manual만 허용", () => {
+    expect(validateTabs({ design: "auto", run: "manual" })).toBeNull();
+    expect(validateTabs({ design: "off" })).toBeNull();
+    expect(validateTabs({ design: "all" })).not.toBeNull();
+    expect(validateTabs({ run: 1 })).not.toBeNull();
+    expect(validateTabs("auto")).not.toBeNull();
+    expect(validateTabs(["auto"])).not.toBeNull();
+  });
+});
+
 describe("validateProject", () => {
   it("정상 입력은 공백을 정리한 값을 반환", () => {
     const r = validateProject({
@@ -103,6 +120,14 @@ describe("validateProject", () => {
         tags: ["x"],
       },
     });
+  });
+  it("탭 설정은 일부만 줘도 나머지는 auto로 채움", () => {
+    const r = validateProject({ title: "T", description: "D", author: "A", tags: [], tabs: { run: "off" } });
+    expect(r).toMatchObject({ value: { tabs: { design: "auto", run: "off" } } });
+  });
+  it("잘못된 탭 설정은 에러", () => {
+    const r = validateProject({ title: "T", description: "D", author: "A", tabs: { design: "x" } });
+    expect("error" in r).toBe(true);
   });
   it("잘못된 입력은 첫 에러를 반환", () => {
     expect(validateProject({})).toEqual({ error: "프로젝트 제목은 필수입니다" });
