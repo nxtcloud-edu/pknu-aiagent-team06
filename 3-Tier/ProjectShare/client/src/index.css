@@ -798,3 +798,12 @@ button:disabled {
   .filter-panel { position: static; }
   .projects-layout .grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 }
+
+/* ── 미디어 뷰어 전체 화면 (이미지, HTML) ── */
+.fs-btn { position: absolute; right: 10px; bottom: 10px; z-index: 2; background: rgba(15, 21, 48, 0.78); color: white; padding: 7px 12px; font-size: 13px; }
+.fs-btn:hover { background: rgba(15, 21, 48, 0.95); }
+.viewer-fill.zoomable { cursor: zoom-in; }
+.viewer:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
+.viewer:-webkit-full-screen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
+.viewer.pseudo-full { position: fixed; inset: 0; z-index: 1000; aspect-ratio: auto; border-radius: 0; }
+.viewer:fullscreen .viewer-fill.zoomable, .viewer.pseudo-full .viewer-fill.zoomable { cursor: zoom-out; }

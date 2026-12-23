@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   SERVER_URL, Project, ProjectFile, Thumb, KIND_ICON, formatSize, timeAgo, go,
 } from "../shared";
@@ -27,6 +27,34 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
   const [mediaIdx, setMediaIdx] = useState(0);
   const [password, setPassword] = useState("");
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // 전체 화면: 브라우저 Fullscreen API 우선, 지원하지 않으면(iOS Safari 등) 화면을 덮는 방식으로 대체
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const [nativeFull, setNativeFull] = useState(false);
+  const [pseudoFull, setPseudoFull] = useState(false);
+  const isFull = nativeFull || pseudoFull;
+
+  useEffect(() => {
+    const onChange = () => setNativeFull(document.fullscreenElement === viewerRef.current);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!pseudoFull) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setPseudoFull(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pseudoFull]);
+
+  const toggleFullscreen = () => {
+    const el = viewerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else if (pseudoFull) setPseudoFull(false);
+    else if (el.requestFullscreen) el.requestFullscreen().catch(() => setPseudoFull(true));
+    else setPseudoFull(true);
+  };
 
   // 상세 조회 (서버가 조회수를 +1 한다)
   useEffect(() => {
@@ -111,7 +139,17 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
       );
     }
     if (f.kind === "video") return <video key={f.url} className="viewer-fill" src={f.url} controls preload="metadata" />;
-    if (f.kind === "image") return <img className="viewer-fill" src={f.url} alt={f.name} />;
+    if (f.kind === "image") {
+      return (
+        <img
+          className="viewer-fill zoomable"
+          src={f.url}
+          alt={f.name}
+          title="더블클릭하면 전체 화면"
+          onDoubleClick={toggleFullscreen}
+        />
+      );
+    }
     return (
       <div className="html-viewer">
         <div className="html-bar">
@@ -132,7 +170,14 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
         <div className="detail-main">
           <div className="detail-top">
             <div className="viewer-col">
-              <div className="viewer">{renderViewer(current)}</div>
+              <div ref={viewerRef} className={`viewer ${pseudoFull ? "pseudo-full" : ""}`}>
+                {renderViewer(current)}
+                {current && (current.kind === "image" || current.kind === "html") && (
+                  <button type="button" className="fs-btn" onClick={toggleFullscreen}>
+                    {isFull ? "⤡ 전체화면 종료" : "⛶ 전체화면"}
+                  </button>
+                )}
+              </div>
               {media.length > 1 && (
                 <div className="media-thumbs">
                   {media.map((f, i) => (
