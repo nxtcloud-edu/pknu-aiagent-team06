@@ -72,6 +72,8 @@ export interface Storage {
   signUrl(file: StoredFile): Promise<string>;
   /** 텍스트 파일 내용을 읽는다. 최대 크기를 넘으면 null */
   readText(key: string, maxBytes: number): Promise<string | null>;
+  /** 파일 앞부분(최대 maxBytes)만 읽는다 (큰 HTML 파일 요약용) */
+  readHead(key: string, maxBytes: number): Promise<string>;
   deleteFiles(keys: string[]): Promise<void>;
 }
 
@@ -155,6 +157,12 @@ export function createStorage(bucket: string, region: string): Storage {
     async readText(key, maxBytes) {
       const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
       if (Number(res.ContentLength ?? 0) > maxBytes) return null;
+      return res.Body!.transformToString("utf-8");
+    },
+    async readHead(key, maxBytes) {
+      const res = await s3.send(
+        new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${maxBytes - 1}` }),
+      );
       return res.Body!.transformToString("utf-8");
     },
     async deleteFiles(keys) {

@@ -74,6 +74,12 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   // 대표 이미지로 직접 고른 파일 (null이면 표시 순서상 첫 이미지가 자동으로 쓰인다)
   const [coverId, setCoverId] = useState<number | null>(null);
   const [tabModes, setTabModes] = useState<TabModes>(DEFAULT_TAB_MODES);
+  // AI 요약 문서
+  const [useRepo, setUseRepo] = useState(true);
+  const [useHtml, setUseHtml] = useState(true);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMsg, setAiMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [aiItemId, setAiItemId] = useState<number | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -95,10 +101,13 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
 
   // ── 파일 ──
 
-  const addFiles = (list: FileList | File[]) => {
+  const addFiles = (
+    list: FileList | File[],
+    opts: { replacing?: number; pick?: Partial<Record<TabKey, boolean>> } = {},
+  ): number[] => {
     setFileError(null);
     const files = Array.from(list);
-    let count = items.length;
+    let count = items.length - (opts.replacing ?? 0);
     const added: Item[] = [];
     for (const f of files) {
       const kind = kindOfFile(f.name);
@@ -116,7 +125,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
       }
       count++;
       const id = nextItemId++;
-      const item: Item = { id, name: f.name, size: f.size, kind, order: "", pick: { design: false, run: false }, snap: { status: "uploading", loaded: 0 } };
+      const item: Item = { id, name: f.name, size: f.size, kind, order: "", pick: { design: false, run: false, ...opts.pick }, snap: { status: "uploading", loaded: 0 } };
       added.push(item);
       uploaders.current.set(
         id,
@@ -126,6 +135,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
       );
     }
     if (added.length) setItems((prev) => [...prev, ...added]);
+    return added.map((a) => a.id);
   };
 
   const openPicker = (acceptValue: string) => {
@@ -140,6 +150,47 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
     uploaders.current.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
     setCoverId((c) => (c === id ? null : c));
+  };
+
+  // ── AI 요약 문서: GitHub 저장소 / 업로드한 HTML을 바탕으로 .md를 만들어 첨부 목록에 바로 추가 ──
+  const repoOk = /^https?:\/\/(www\.)?github\.com\/[^/\s]+\/[^/\s]+/i.test(repoUrl.trim());
+  const htmlDone = items.filter((i) => i.kind === "html" && i.snap.status === "done");
+  const aiRepo = useRepo && repoOk;
+  const aiHtml = useHtml && htmlDone.length > 0;
+
+  const generateSummary = async () => {
+    setAiMsg(null);
+    setAiBusy(true);
+    try {
+      const res = await fetch(`${SERVER_URL}/api/ai/summary`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title, description, category, tags,
+          repoUrl: aiRepo ? repoUrl.trim() : "",
+          htmlFiles: aiHtml
+            ? htmlDone.slice(0, 3).map((i) => ({ key: i.snap.result!.key, token: i.snap.result!.token, name: i.name }))
+            : [],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiMsg({ ok: false, text: data.error || "요약 문서를 만들지 못했습니다." });
+        return;
+      }
+      const base = (title.trim() || "프로젝트").replace(/[\\/:*?"<>|]/g, "").slice(0, 40) || "프로젝트";
+      const file = new File([data.markdown], `${base}-AI요약.md`, { type: "text/markdown" });
+      // 다시 만들면 이전에 만든 요약 문서를 교체한다. 설계 및 구조 탭을 직접 선택으로 쓰는 경우를 위해 기본 선택해 둔다
+      if (aiItemId !== null) removeItem(aiItemId);
+      const [newId] = addFiles([file], { replacing: aiItemId !== null ? 1 : 0, pick: { design: true } });
+      if (newId !== undefined) setAiItemId(newId);
+      setAiMsg({ ok: true, text: "요약 문서를 만들어 파일 목록에 추가했습니다. 업로드가 끝나면 등록할 수 있고, 상세 화면의 '설계 및 구조' 탭에서 볼 수 있습니다." });
+    } catch (err) {
+      console.error("AI 요약 중 오류:", err);
+      setAiMsg({ ok: false, text: "서버와 연결할 수 없습니다." });
+    } finally {
+      setAiBusy(false);
+    }
   };
 
   const togglePick = (id: number, key: TabKey) =>
@@ -487,6 +538,42 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
                 </div>
               </div>
             )}
+          </section>
+
+          <section className="form-card ai-card">
+            <h2>✨ AI 요약 문서 <span className="info-dot" title="Gemini가 GitHub 저장소 정보(README 등)와 업로드한 HTML 파일, 입력한 프로젝트 정보를 바탕으로 요약 문서(.md)를 만들어 첨부합니다.">ⓘ</span></h2>
+            <p className="muted tab-hint">저장소 주소나 실행 데모 HTML을 바탕으로 프로젝트 요약 문서(.md)를 만들어 파일로 바로 추가합니다.</p>
+            <p className="ai-note">
+              요약에 쓰는 자료: 위에서 입력한 제목·카테고리·기술 스택·설명, GitHub 저장소의 README·설명·주 언어·루트 파일 목록,
+              업로드한 HTML 파일(앞부분). 소스 코드는 읽지 않습니다. 자료에 없는 내용은 "명시되지 않음"으로 표시되며, 생성 후 내용을 확인하세요.
+            </p>
+            <label className={`check-row ${repoOk ? "" : "disabled"}`}>
+              <input type="checkbox" checked={aiRepo} disabled={!repoOk} onChange={(e) => setUseRepo(e.target.checked)} />
+              <span>
+                GitHub 저장소 사용
+                <small className="ai-sub">{repoOk ? repoUrl.trim() : "왼쪽의 저장소 링크에 GitHub 주소를 입력하면 사용할 수 있습니다."}</small>
+              </span>
+            </label>
+            <label className={`check-row ${htmlDone.length ? "" : "disabled"}`}>
+              <input type="checkbox" checked={aiHtml} disabled={htmlDone.length === 0} onChange={(e) => setUseHtml(e.target.checked)} />
+              <span>
+                업로드한 HTML 파일 사용
+                <small className="ai-sub">
+                  {htmlDone.length
+                    ? `${htmlDone.slice(0, 3).map((i) => i.name).join(", ")}${htmlDone.length > 3 ? ` 외 ${htmlDone.length - 3}개 제외(최대 3개)` : ""}`
+                    : "HTML 파일을 업로드하면 사용할 수 있습니다."}
+                </small>
+              </span>
+            </label>
+            <button
+              type="button"
+              className="outline-button ai-btn"
+              disabled={aiBusy || (!aiRepo && !aiHtml)}
+              onClick={generateSummary}
+            >
+              {aiBusy ? "요약 문서 만드는 중... (최대 1분)" : aiItemId !== null ? "✨ 요약 문서 다시 만들기" : "✨ 요약 문서 만들어 추가"}
+            </button>
+            {aiMsg && <p className={aiMsg.ok ? "ai-ok" : "error-text"}>{aiMsg.text}</p>}
           </section>
 
           <section className="form-card">

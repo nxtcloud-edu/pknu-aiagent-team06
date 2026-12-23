@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { createDB, DB } from "./db";
-import { validateProject, TAB_KEYS, TabKey } from "./validation";
+import { validateProject, validateUrl, TAB_KEYS, TabKey } from "./validation";
 import {
   createStorage,
   Storage,
@@ -15,6 +15,16 @@ import {
   StoredFile,
 } from "./storage";
 import { Project } from "./db";
+import {
+  AiError,
+  parseGitHubRepo,
+  fetchGitHubContext,
+  compactHtml,
+  buildPrompt,
+  generateMarkdown,
+  createRateLimiter,
+  MAX_HTML_FILES,
+} from "./ai";
 
 dotenv.config();
 
@@ -143,6 +153,83 @@ app.get(
     }
   },
 );
+
+// ── AI 요약 문서 생성 (Gemini) ──
+// 입력: GitHub 저장소 주소 및/또는 업로드해 둔 HTML 파일 → 출력: 마크다운 본문
+const aiPerIp = createRateLimiter(Number(process.env.AI_RATE_LIMIT_PER_HOUR) || 10, 60 * 60 * 1000);
+const aiGlobal = createRateLimiter(200, 60 * 60 * 1000);
+
+app.post("/api/ai/summary", async (req: Request, res: Response) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(503).json({ error: "AI 요약 기능이 설정되지 않았습니다 (서버에 GEMINI_API_KEY가 없습니다)" });
+    }
+    const b = req.body ?? {};
+
+    // 입력 검증
+    const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
+    const urlError = repoUrl ? validateUrl(repoUrl, "저장소 주소") : null;
+    if (urlError) return res.status(400).json({ error: urlError });
+    const repo = repoUrl ? parseGitHubRepo(repoUrl) : null;
+    if (repoUrl && !repo) {
+      return res.status(400).json({ error: "GitHub 저장소 주소(https://github.com/사용자/저장소)만 지원합니다" });
+    }
+    const rawHtml = Array.isArray(b.htmlFiles) ? b.htmlFiles : [];
+    if (rawHtml.length > MAX_HTML_FILES) {
+      return res.status(400).json({ error: `HTML 파일은 최대 ${MAX_HTML_FILES}개까지 사용할 수 있습니다` });
+    }
+    for (const f of rawHtml) {
+      if (
+        !storage || typeof f?.key !== "string" || !KEY_PATTERN.test(f.key) ||
+        !storage.verifyToken(f.key, f.token) || !["html", "htm"].includes(extOf(f.key))
+      ) {
+        return res.status(400).json({ error: "HTML 파일 정보가 올바르지 않습니다" });
+      }
+    }
+    if (!repo && rawHtml.length === 0) {
+      return res.status(400).json({ error: "GitHub 저장소 주소나 업로드한 HTML 파일이 필요합니다" });
+    }
+
+    // 사용량 제한 (검증을 통과한 요청만 센다)
+    if (!aiPerIp(req.ip || "unknown") || !aiGlobal("all")) {
+      return res.status(429).json({ error: "AI 요약 요청이 너무 많습니다. 잠시 후 다시 시도하세요" });
+    }
+
+    const repoText = repo
+      ? await fetchGitHubContext(repo.owner, repo.repo, {
+          base: process.env.GITHUB_API_BASE,
+          token: process.env.GITHUB_TOKEN,
+        })
+      : undefined;
+    const htmlDocs = await Promise.all(
+      rawHtml.map(async (f: { key: string; name?: unknown }) => ({
+        name: typeof f.name === "string" ? f.name.slice(0, 100) : "demo.html",
+        text: compactHtml(await storage!.readHead(f.key, 400 * 1024)),
+      })),
+    );
+
+    const prompt = buildPrompt({
+      title: typeof b.title === "string" ? b.title.slice(0, 100) : undefined,
+      description: typeof b.description === "string" ? b.description : undefined,
+      category: typeof b.category === "string" ? b.category.slice(0, 20) : undefined,
+      tags: Array.isArray(b.tags) ? b.tags.filter((t: unknown) => typeof t === "string").slice(0, 5) : undefined,
+      repoUrl,
+      repoText,
+      htmlDocs,
+    });
+    const markdown = await generateMarkdown(prompt, {
+      apiKey,
+      model: process.env.GEMINI_MODEL,
+      baseUrl: process.env.GEMINI_BASE_URL,
+    });
+    res.json({ markdown, used: { repo: !!repo, htmlFiles: htmlDocs.length } });
+  } catch (error) {
+    if (error instanceof AiError) return res.status(error.status).json({ error: error.message });
+    console.error("AI 요약 오류:", error);
+    res.status(500).json({ error: "AI 요약 생성에 실패했습니다" });
+  }
+});
 
 // 프로젝트 상세 (조회할 때마다 조회수 +1)
 app.get("/api/projects/:id", checkDB, async (req: Request, res: Response) => {
