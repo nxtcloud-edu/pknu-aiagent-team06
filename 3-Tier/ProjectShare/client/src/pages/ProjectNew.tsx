@@ -40,7 +40,6 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   const descRef = useRef<HTMLTextAreaElement>(null);
   const pendingSel = useRef<[number, number] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [accept, setAccept] = useState("");
 
   // 등록하지 않고 페이지를 벗어나면 올려 둔 파일을 S3에서 정리한다
   useEffect(
@@ -86,9 +85,10 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   };
 
   const openPicker = (acceptValue: string) => {
-    setAccept(acceptValue);
-    // accept 반영 후 다이얼로그를 연다
-    setTimeout(() => fileInput.current?.click(), 0);
+    const el = fileInput.current;
+    if (!el) return;
+    el.accept = acceptValue; // 사용자 클릭과 같은 순간에 바로 연다
+    el.click();
   };
 
   const removeItem = (id: number) => {
@@ -345,7 +345,8 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
                 type="file"
                 multiple
                 hidden
-                accept={accept}
+                // input.click()의 클릭 이벤트가 부모(dropzone)로 올라가 선택 창이 무한 반복되는 것을 막는다
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
                   if (e.target.files) addFiles(e.target.files);
                   e.target.value = "";
