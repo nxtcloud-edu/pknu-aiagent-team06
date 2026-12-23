@@ -3,6 +3,16 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createDB, DB } from "./db";
 import { validateProject } from "./validation";
+import {
+  createStorage,
+  Storage,
+  KEY_PATTERN,
+  PART_SIZE,
+  MAX_FILES,
+  kindOfName,
+  StoredFile,
+} from "./storage";
+import { Project } from "./db";
 
 dotenv.config();
 
@@ -13,6 +23,29 @@ app.use(cors());
 app.use(express.json());
 
 let db: DB;
+let storage: Storage | null = null;
+
+// 응답용 변환: 저장소 key는 숨기고, 파일마다 임시 접근 URL(1시간)을 붙인다
+const publicProject = async (p: Project) => ({
+  ...p,
+  files: await Promise.all(
+    (p.files ?? []).map(async (f) => ({
+      name: f.name,
+      size: f.size,
+      kind: f.kind,
+      url: storage ? await storage.signUrl(f) : "",
+    })),
+  ),
+});
+
+const requireStorage = (req: Request, res: Response, next: NextFunction) => {
+  if (!storage) {
+    return res
+      .status(501)
+      .json({ error: "파일 업로드는 DB_TYPE=s3 일 때만 사용할 수 있습니다" });
+  }
+  next();
+};
 
 // DB 연결 상태 체크 미들웨어
 const checkDB = (req: Request, res: Response, next: NextFunction) => {
@@ -57,7 +90,7 @@ app.get("/api/projects", checkDB, async (req: Request, res: Response) => {
       );
     }
 
-    res.json({ projects });
+    res.json({ projects: await Promise.all(projects.map(publicProject)) });
   } catch (error) {
     console.error("목록 조회 오류:", error);
     res.status(500).json({ error: "목록 조회 실패" });
@@ -71,7 +104,7 @@ app.get("/api/projects/popular", checkDB, async (req: Request, res: Response) =>
     const projects = (await db.listProjects())
       .sort((a, b) => b.likes - a.likes || b.id - a.id)
       .slice(0, limit);
-    res.json({ projects });
+    res.json({ projects: await Promise.all(projects.map(publicProject)) });
   } catch (error) {
     console.error("인기 목록 조회 오류:", error);
     res.status(500).json({ error: "인기 목록 조회 실패" });
@@ -89,7 +122,7 @@ app.get("/api/projects/:id", checkDB, async (req: Request, res: Response) => {
     }
     await db.incrementViews(id);
 
-    res.json({ project: await db.getProject(id) });
+    res.json({ project: await publicProject((await db.getProject(id))!) });
   } catch (error) {
     console.error("상세 조회 오류:", error);
     res.status(500).json({ error: "상세 조회 실패" });
@@ -121,7 +154,33 @@ app.post("/api/projects", checkDB, async (req: Request, res: Response) => {
     const result = validateProject(req.body);
     if ("error" in result) return res.status(400).json({ error: result.error });
 
-    const id = await db.insertProject(result.value);
+    // 첨부 파일: 업로드 때 발급한 key+token이 맞는 파일만 허용
+    const rawFiles = req.body?.files ?? [];
+    if (!Array.isArray(rawFiles) || rawFiles.length > MAX_FILES) {
+      return res.status(400).json({ error: `파일은 최대 ${MAX_FILES}개까지 첨부할 수 있습니다` });
+    }
+    if (rawFiles.length > 0 && !storage) {
+      return res.status(400).json({ error: "이 서버는 파일 첨부를 지원하지 않습니다" });
+    }
+    const files: StoredFile[] = [];
+    for (const f of rawFiles) {
+      const name = typeof f?.name === "string" ? f.name.trim() : "";
+      if (
+        !name || name.length > 200 ||
+        typeof f.key !== "string" || !KEY_PATTERN.test(f.key) ||
+        !storage!.verifyToken(f.key, f.token) ||
+        files.some((x) => x.key === f.key)
+      ) {
+        return res.status(400).json({ error: "첨부 파일 정보가 올바르지 않습니다" });
+      }
+      const stored = await storage!.describe(f.key, name);
+      if (!stored) {
+        return res.status(400).json({ error: `업로드가 완료되지 않은 파일입니다: ${name}` });
+      }
+      files.push(stored);
+    }
+
+    const id = await db.insertProject(result.value, files);
     res.status(201).json({ id, message: "프로젝트가 등록되었습니다" });
   } catch (error) {
     console.error("등록 오류:", error);
@@ -140,13 +199,94 @@ app.delete("/api/projects/:id", checkDB, async (req: Request, res: Response) => 
     const id = parseId(req.params.id);
     if (id === null) return res.status(400).json({ error: "유효하지 않은 ID입니다" });
 
+    const target = await db.getProject(id);
     const deleted = await db.deleteProject(id);
     if (!deleted) return res.status(404).json({ error: "프로젝트를 찾을 수 없습니다" });
+    if (storage && target?.files?.length) {
+      await storage.deleteFiles(target.files.map((f) => f.key));
+    }
 
     res.json({ message: "프로젝트가 삭제되었습니다" });
   } catch (error) {
     console.error("삭제 오류:", error);
     res.status(500).json({ error: "프로젝트 삭제 실패" });
+  }
+});
+
+// ── 파일 업로드 (S3 멀티파트, 일시정지/이어하기를 위해 조각 단위로 전송) ──
+
+app.post("/api/uploads/init", requireStorage, async (req: Request, res: Response) => {
+  try {
+    const name = typeof req.body?.name === "string" ? req.body.name : "";
+    if (!name || name.length > 200 || !kindOfName(name)) {
+      return res.status(400).json({ error: "지원하지 않는 파일 형식입니다" });
+    }
+    const result = await storage!.init(name, Number(req.body?.size));
+    if ("error" in result) return res.status(400).json(result);
+    res.json(result);
+  } catch (error) {
+    console.error("업로드 시작 오류:", error);
+    res.status(500).json({ error: "업로드 시작 실패" });
+  }
+});
+
+app.put(
+  "/api/uploads/part",
+  requireStorage,
+  express.raw({ type: "*/*", limit: PART_SIZE + 1024 }),
+  async (req: Request, res: Response) => {
+    try {
+      const { key, uploadId, token } = req.query;
+      const partNumber = Number(req.query.partNumber);
+      if (
+        typeof key !== "string" || !KEY_PATTERN.test(key) ||
+        typeof uploadId !== "string" || !uploadId ||
+        !storage!.verifyToken(key, token) ||
+        !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000 ||
+        !Buffer.isBuffer(req.body) || req.body.length === 0
+      ) {
+        return res.status(400).json({ error: "잘못된 업로드 요청입니다" });
+      }
+      const etag = await storage!.uploadPart(key, uploadId, partNumber, req.body);
+      res.json({ etag });
+    } catch (error) {
+      console.error("조각 업로드 오류:", error);
+      res.status(500).json({ error: "업로드 실패" });
+    }
+  },
+);
+
+app.post("/api/uploads/complete", requireStorage, async (req: Request, res: Response) => {
+  try {
+    const { key, uploadId, token, parts } = req.body ?? {};
+    if (
+      typeof key !== "string" || !KEY_PATTERN.test(key) ||
+      typeof uploadId !== "string" || !storage!.verifyToken(key, token) ||
+      !Array.isArray(parts) || parts.length === 0 || parts.length > 10000 ||
+      !parts.every((p) => Number.isInteger(p?.partNumber) && typeof p?.etag === "string")
+    ) {
+      return res.status(400).json({ error: "잘못된 업로드 요청입니다" });
+    }
+    await storage!.complete(key, uploadId, parts);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("업로드 완료 오류:", error);
+    res.status(500).json({ error: "업로드 완료 처리 실패" });
+  }
+});
+
+// 업로드 취소/파일 제거: uploadId가 있으면 진행 중인 업로드를 중단, 없으면 완료된 파일 삭제
+app.delete("/api/uploads", requireStorage, async (req: Request, res: Response) => {
+  try {
+    const { key, uploadId, token } = req.query;
+    if (typeof key !== "string" || !KEY_PATTERN.test(key) || !storage!.verifyToken(key, token)) {
+      return res.status(400).json({ error: "잘못된 요청입니다" });
+    }
+    await storage!.abort(key, typeof uploadId === "string" && uploadId ? uploadId : undefined);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error("업로드 취소 오류:", error);
+    res.status(500).json({ error: "업로드 취소 실패" });
   }
 });
 
@@ -161,6 +301,9 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 
 const start = async () => {
   db = await createDB();
+  if (process.env.DB_TYPE === "s3" && process.env.S3_BUCKET && db.isConnected()) {
+    storage = createStorage(process.env.S3_BUCKET, process.env.AWS_REGION || "us-east-1");
+  }
   app.listen(port, () => {
     console.log(`서버가 ${port}번 포트에서 실행 중입니다`);
   });

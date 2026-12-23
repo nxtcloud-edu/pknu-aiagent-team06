@@ -9,6 +9,7 @@ import {
   ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import { ProjectInput } from "./validation";
+import { StoredFile } from "./storage";
 
 // ── Interface ──────────────────────────────────────────
 
@@ -17,6 +18,7 @@ export interface Project extends ProjectInput {
   likes: number;
   views: number;
   createdAt: string;
+  files: StoredFile[];
 }
 
 interface ProjectRow {
@@ -37,7 +39,8 @@ interface ProjectRow {
 export interface DB {
   listProjects(): Promise<Project[]>;
   getProject(id: number): Promise<Project | null>;
-  insertProject(input: ProjectInput): Promise<number>;
+  /** files는 S3 저장소에서만 저장된다 (SQLite/MySQL은 무시) */
+  insertProject(input: ProjectInput, files?: StoredFile[]): Promise<number>;
   deleteProject(id: number): Promise<boolean>;
   incrementViews(id: number): Promise<void>;
   /** 좋아요를 delta(+1/-1)만큼 바꾸고 새 값을 반환. 프로젝트가 없으면 null */
@@ -66,6 +69,7 @@ const toProject = (r: ProjectRow): Project => ({
   likes: Number(r.likes),
   views: Number(r.views),
   createdAt: toIso(r.created_at),
+  files: [],
 });
 
 const SAMPLES: (ProjectInput & { likes: number; views: number })[] = [
@@ -307,7 +311,10 @@ async function createS3DB(): Promise<DB> {
     return createDisconnectedDB();
   }
 
-  const getProject = async (id: number) => readJson<Project>(keyOf(id));
+  const getProject = async (id: number) => {
+    const p = await readJson<Project>(keyOf(id));
+    return p ? { ...p, files: p.files ?? [] } : null;
+  };
 
   return {
     async listProjects() {
@@ -326,10 +333,13 @@ async function createS3DB(): Promise<DB> {
       } while (token);
 
       const items = await Promise.all(keys.map((k) => readJson<Project>(k)));
-      return items.filter((p): p is Project => p !== null).sort((a, b) => b.id - a.id);
+      return items
+        .filter((p): p is Project => p !== null)
+        .map((p) => ({ ...p, files: p.files ?? [] }))
+        .sort((a, b) => b.id - a.id);
     },
     getProject,
-    insertProject: (input) =>
+    insertProject: (input, files = []) =>
       serial(async () => {
         const counter = (await readJson<{ lastId: number }>(COUNTER_KEY)) ?? { lastId: 0 };
         const id = counter.lastId + 1;
@@ -339,6 +349,7 @@ async function createS3DB(): Promise<DB> {
           likes: 0,
           views: 0,
           createdAt: new Date().toISOString(),
+          files,
         };
         await writeJson(keyOf(id), project);
         await writeJson(COUNTER_KEY, { lastId: id });

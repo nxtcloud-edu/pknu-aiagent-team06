@@ -1,0 +1,403 @@
+import { useEffect, useLayoutEffect, useRef, useState, DragEvent, KeyboardEvent } from "react";
+import {
+  SERVER_URL, CATEGORIES, FileKind, KIND_ICON, KIND_LABEL, ACCEPT_BY_KIND,
+  MAX_FILE_SIZE, MAX_FILES, kindOfFile, formatSize,
+} from "../shared";
+import { Uploader, UploadSnapshot } from "../uploader";
+
+interface Item {
+  id: number;
+  name: string;
+  size: number;
+  kind: FileKind;
+  snap: UploadSnapshot;
+}
+
+interface Props {
+  onCancel: () => void;
+  onCreated: (id: number) => void;
+}
+
+let nextItemId = 1;
+
+export default function ProjectNew({ onCancel, onCreated }: Props) {
+  const [title, setTitle] = useState("");
+  const [author, setAuthor] = useState(() => localStorage.getItem("author-name") || "");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [repoUrl, setRepoUrl] = useState("");
+  const [demoUrl, setDemoUrl] = useState("");
+  const [items, setItems] = useState<Item[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
+  const uploaders = useRef(new Map<number, Uploader>());
+  const submitted = useRef(false);
+  const descRef = useRef<HTMLTextAreaElement>(null);
+  const pendingSel = useRef<[number, number] | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [accept, setAccept] = useState("");
+
+  // 등록하지 않고 페이지를 벗어나면 올려 둔 파일을 S3에서 정리한다
+  useEffect(
+    () => () => {
+      if (!submitted.current) uploaders.current.forEach((u) => void u.cancel());
+    },
+    [],
+  );
+
+  // ── 파일 ──
+
+  const addFiles = (list: FileList | File[]) => {
+    setFileError(null);
+    const files = Array.from(list);
+    let count = items.length;
+    const added: Item[] = [];
+    for (const f of files) {
+      const kind = kindOfFile(f.name);
+      if (!kind) {
+        setFileError(`지원하지 않는 형식입니다: ${f.name}`);
+        continue;
+      }
+      if (f.size === 0 || f.size > MAX_FILE_SIZE) {
+        setFileError(`파일 크기는 ${MAX_FILE_SIZE / 1024 / 1024}MB 이하여야 합니다: ${f.name}`);
+        continue;
+      }
+      if (count >= MAX_FILES) {
+        setFileError(`파일은 최대 ${MAX_FILES}개까지 첨부할 수 있습니다`);
+        break;
+      }
+      count++;
+      const id = nextItemId++;
+      const item: Item = { id, name: f.name, size: f.size, kind, snap: { status: "uploading", loaded: 0 } };
+      added.push(item);
+      uploaders.current.set(
+        id,
+        new Uploader(f, (snap) =>
+          setItems((prev) => prev.map((it) => (it.id === id ? { ...it, snap } : it))),
+        ),
+      );
+    }
+    if (added.length) setItems((prev) => [...prev, ...added]);
+  };
+
+  const openPicker = (acceptValue: string) => {
+    setAccept(acceptValue);
+    // accept 반영 후 다이얼로그를 연다
+    setTimeout(() => fileInput.current?.click(), 0);
+  };
+
+  const removeItem = (id: number) => {
+    void uploaders.current.get(id)?.cancel();
+    uploaders.current.delete(id);
+    setItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    addFiles(e.dataTransfer.files);
+  };
+
+  // ── 설명 편집 툴바 ──
+
+  const edit = (fn: (sel: string) => { text: string; select?: [number, number] }) => {
+    const el = descRef.current;
+    if (!el) return;
+    const { selectionStart: a, selectionEnd: b, value } = el;
+    const { text, select } = fn(value.slice(a, b));
+    const next = value.slice(0, a) + text + value.slice(b);
+    pendingSel.current = [a + (select?.[0] ?? text.length), a + (select?.[1] ?? text.length)];
+    setDescription(next);
+  };
+
+  // 값이 바뀐 직후(렌더 반영 후, 다음 입력 전에) 커서/선택 영역을 복원한다
+  useLayoutEffect(() => {
+    const el = descRef.current;
+    if (el && pendingSel.current) {
+      el.focus();
+      el.setSelectionRange(...pendingSel.current);
+      pendingSel.current = null;
+    }
+  }, [description]);
+
+  const wrap = (mark: string, placeholder: string) =>
+    edit((sel) => {
+      const body = sel || placeholder;
+      return { text: `${mark}${body}${mark}`, select: [mark.length, mark.length + body.length] };
+    });
+
+  const link = () =>
+    edit((sel) => {
+      const label = sel || "링크 텍스트";
+      return { text: `[${label}](https://)`, select: [label.length + 3, label.length + 11] };
+    });
+
+  const list = (ordered: boolean) =>
+    edit((sel) => {
+      const lines = (sel || "항목").split("\n");
+      const text = lines.map((l, i) => `${ordered ? `${i + 1}.` : "-"} ${l}`).join("\n");
+      return { text, select: [0, text.length] };
+    });
+
+  // ── 태그 ──
+
+  const addTag = () => {
+    const t = tagInput.trim().replace(/,/g, "");
+    if (!t) return;
+    if (t.length > 20) return setFormError("태그는 20자 이하여야 합니다");
+    if (tags.length >= 5) return setFormError("기술 스택은 최대 5개까지 추가할 수 있습니다");
+    setFormError(null);
+    if (!tags.includes(t)) setTags([...tags, t]);
+    setTagInput("");
+  };
+
+  const onTagKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return; // 한글 조합 중 Enter는 무시
+    e.preventDefault();
+    addTag();
+  };
+
+  // ── 제출 ──
+
+  const uploading = items.some((i) => i.snap.status === "uploading" || i.snap.status === "paused");
+  const failed = items.some((i) => i.snap.status === "error");
+  const canSubmit =
+    !!title.trim() && !!description.trim() && !!author.trim() && !!category &&
+    tags.length > 0 && !uploading && !failed && !submitting;
+
+  const submit = async () => {
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch(`${SERVER_URL}/api/projects`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title, description, author, category, tags, repoUrl, demoUrl,
+          files: items.map((i) => ({ name: i.name, key: i.snap.result!.key, token: i.snap.result!.token })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFormError(data.error || "등록에 실패했습니다.");
+        return;
+      }
+      submitted.current = true;
+      localStorage.setItem("author-name", author.trim());
+      onCreated(data.id);
+    } catch (err) {
+      console.error("등록 중 오류:", err);
+      setFormError("등록 중 오류가 발생했습니다.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const totalSize = items.reduce((n, i) => n + i.size, 0);
+
+  const statusText = (i: Item) => {
+    const pct = Math.min(100, Math.round((i.snap.loaded / i.size) * 100));
+    switch (i.snap.status) {
+      case "done": return `${formatSize(i.size)} · 업로드 완료`;
+      case "paused": return `${formatSize(i.size)} · 일시정지 (${pct}%)`;
+      case "error": return `${formatSize(i.size)} · 실패: ${i.snap.error}`;
+      default: return `${formatSize(i.size)} · 업로드 중 (${pct}%)`;
+    }
+  };
+
+  return (
+    <div className="new-page">
+      <h1 className="page-title">프로젝트 등록</h1>
+      <p className="page-sub">나만의 프로젝트를 공유하고 다른 개발자들과 의견을 나누세요.</p>
+
+      <div className="new-layout">
+        <div className="new-left">
+          <section className="form-card">
+            <h2>기본 정보</h2>
+            <label className="field-label">프로젝트명 <b>*</b></label>
+            <input
+              className="text-input"
+              placeholder="프로젝트 이름을 입력하세요."
+              maxLength={100}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <label className="field-label">작성자 <b>*</b></label>
+            <input
+              className="text-input"
+              placeholder="작성자 이름을 입력하세요."
+              maxLength={100}
+              value={author}
+              onChange={(e) => setAuthor(e.target.value)}
+            />
+            <label className="field-label">프로젝트 설명 <b>*</b></label>
+            <div className="editor">
+              <div className="editor-bar">
+                <button type="button" title="굵게" onClick={() => wrap("**", "굵은 글씨")}><b>B</b></button>
+                <button type="button" title="기울임" onClick={() => wrap("*", "기울인 글씨")}><i>I</i></button>
+                <button type="button" title="코드" onClick={() => wrap("`", "code")}>&lt;&gt;</button>
+                <button type="button" title="링크" onClick={link}>🔗</button>
+                <span className="editor-sep" />
+                <button type="button" title="글머리 기호 목록" onClick={() => list(false)}>•≡</button>
+                <button type="button" title="번호 목록" onClick={() => list(true)}>1≡</button>
+              </div>
+              <textarea
+                ref={descRef}
+                placeholder={"프로젝트에 대한 자세한 내용을 작성하세요.\n(기능, 구현 방식, 주요 특징, 배운 점 등)"}
+                rows={7}
+                maxLength={5000}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+          </section>
+
+          <section className="form-card">
+            <h2>프로젝트 정보</h2>
+            <div className="form-grid">
+              <div>
+                <label className="field-label">카테고리 <b>*</b></label>
+                <select className="text-input" value={category} onChange={(e) => setCategory(e.target.value)}>
+                  <option value="">카테고리를 선택하세요.</option>
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="field-label">기술 스택 <b>*</b></label>
+                <input
+                  className="text-input"
+                  placeholder="사용한 기술을 입력하고 Enter로 추가하세요."
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={onTagKey}
+                />
+                <div className="tag-list">
+                  {tags.map((t) => (
+                    <span key={t} className="chip removable">
+                      {t}
+                      <button type="button" aria-label={`${t} 삭제`} onClick={() => setTags(tags.filter((x) => x !== t))}>
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="field-label">저장소 링크</label>
+                <input
+                  className="text-input"
+                  placeholder="GitHub 저장소 링크를 입력하세요. (선택)"
+                  value={repoUrl}
+                  onChange={(e) => setRepoUrl(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="field-label">실행 데모 링크</label>
+                <input
+                  className="text-input"
+                  placeholder="실행 가능한 링크를 입력하세요. (선택)"
+                  value={demoUrl}
+                  onChange={(e) => setDemoUrl(e.target.value)}
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div className="new-right">
+          <section className="form-card">
+            <h2>파일 업로드 <span className="info-dot" title="파일은 서버를 거쳐 S3에 저장됩니다. 파일당 최대 500MB, 최대 10개">ⓘ</span></h2>
+            <div
+              className={`dropzone ${dragging ? "dragging" : ""}`}
+              onClick={() => openPicker("")}
+              onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+            >
+              <div className="drop-icon">☁</div>
+              <strong>파일을 업로드하세요</strong>
+              <p>동영상, 이미지, PDF, 문서, HTML 파일을 드래그하거나 클릭하여 선택하세요.</p>
+              <div className="kind-chips">
+                {(Object.keys(KIND_LABEL) as FileKind[]).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className="kind-chip"
+                    onClick={(e) => { e.stopPropagation(); openPicker(ACCEPT_BY_KIND[k]); }}
+                  >
+                    <span>{KIND_ICON[k]}</span>
+                    <span>
+                      {KIND_LABEL[k]}
+                      <small>({ACCEPT_BY_KIND[k].replace(/\./g, "").split(",").join(", ").toUpperCase()})</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                accept={accept}
+                onChange={(e) => {
+                  if (e.target.files) addFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+            {fileError && <p className="error-text">{fileError}</p>}
+
+            {items.length > 0 && (
+              <div className="file-list">
+                {items.map((i) => {
+                  const pct = Math.min(100, Math.round((i.snap.loaded / i.size) * 100));
+                  return (
+                    <div key={i.id} className={`file-row ${i.snap.status}`}>
+                      <span className={`file-icon kind-${i.kind}`}>{KIND_ICON[i.kind]}</span>
+                      <div className="file-info">
+                        <strong>{i.name}</strong>
+                        <div className="muted">{statusText(i)}</div>
+                        {(i.snap.status === "uploading" || i.snap.status === "paused") && (
+                          <div className="progress"><div style={{ width: `${pct}%` }} /></div>
+                        )}
+                      </div>
+                      {i.snap.status === "uploading" && (
+                        <button type="button" className="icon-btn" aria-label="일시정지" onClick={() => uploaders.current.get(i.id)?.pause()}>⏸</button>
+                      )}
+                      {i.snap.status === "paused" && (
+                        <button type="button" className="icon-btn" aria-label="이어서 업로드" onClick={() => uploaders.current.get(i.id)?.resume()}>▶</button>
+                      )}
+                      {i.snap.status === "done" && <span className="check">✓</span>}
+                      <button type="button" className="icon-btn plain" aria-label="파일 제거" onClick={() => removeItem(i.id)}>×</button>
+                    </div>
+                  );
+                })}
+                <div className="file-total">
+                  <span className="muted">총 {items.length}개 파일 ({formatSize(totalSize)})</span>
+                  <button type="button" className="outline-button" onClick={() => openPicker("")}>＋ 파일 추가</button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {formError && <p className="error-text">{formError}</p>}
+          {uploading && <p className="muted hint">파일 업로드가 끝나면 등록할 수 있습니다.</p>}
+          {failed && <p className="error-text">업로드에 실패한 파일을 제거한 뒤 등록하세요.</p>}
+          <div className="form-actions">
+            <button type="button" className="outline-button big" onClick={onCancel}>취소</button>
+            <button type="button" className="primary-button big" disabled={!canSubmit} onClick={submit}>
+              {submitting ? "등록 중..." : "프로젝트 등록"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

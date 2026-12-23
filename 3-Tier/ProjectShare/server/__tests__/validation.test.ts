@@ -25,11 +25,11 @@ describe("validateDescription", () => {
   it("비어 있으면 에러", () => {
     expect(validateDescription("  ")).toBe("프로젝트 설명은 필수입니다");
   });
-  it("1000자 초과면 에러", () => {
-    expect(validateDescription("a".repeat(1001))).toBe(
-      "프로젝트 설명은 1000자 이하여야 합니다",
+  it("5000자 초과면 에러", () => {
+    expect(validateDescription("a".repeat(5001))).toBe(
+      "프로젝트 설명은 5000자 이하여야 합니다",
     );
-    expect(validateDescription("a".repeat(1000))).toBeNull();
+    expect(validateDescription("a".repeat(5000))).toBeNull();
   });
 });
 

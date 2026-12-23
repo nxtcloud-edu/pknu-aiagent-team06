@@ -19,7 +19,7 @@ export const validateTitle = (v: unknown): string | null => {
 
 export const validateDescription = (v: unknown): string | null => {
   if (typeof v !== "string" || !v.trim()) return "프로젝트 설명은 필수입니다";
-  if (v.length > 1000) return "프로젝트 설명은 1000자 이하여야 합니다";
+  if (v.length > 5000) return "프로젝트 설명은 5000자 이하여야 합니다";
   return null;
 };
 
