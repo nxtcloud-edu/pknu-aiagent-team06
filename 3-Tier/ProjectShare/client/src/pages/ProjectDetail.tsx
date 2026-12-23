@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   SERVER_URL, Project, ProjectFile, Thumb, KIND_ICON, formatSize, timeAgo, go,
 } from "../shared";
-import { renderMarkdown } from "../markdown";
+import { renderMarkdown, plainText } from "../markdown";
 
 type Tab = "intro" | "tech" | "design" | "run";
 const TABS: [Tab, string][] = [
@@ -168,7 +168,7 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
                 )}
               </div>
               <h1 className="detail-title">{project.title}</h1>
-              <p className="detail-lead">{project.description.split("\n")[0].replace(/[*`]/g, "")}</p>
+              <p className="detail-lead">{plainText(project.description).slice(0, 160)}</p>
               <div className="card-tags">
                 {project.tags.map((t) => (
                   <span key={t} className="chip big">{t}</span>

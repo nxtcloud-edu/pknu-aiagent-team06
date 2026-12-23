@@ -5,6 +5,7 @@ import {
 } from "./shared";
 import ProjectDetail from "./pages/ProjectDetail";
 import ProjectNew from "./pages/ProjectNew";
+import { plainText } from "./markdown";
 
 const HOME_LATEST_COUNT = 6;
 const TAGS_COLLAPSED = 7;
@@ -150,7 +151,7 @@ function App() {
       </div>
       <div className="card-body">
         <h3>{p.title}</h3>
-        <p className="card-desc">{p.description.replace(/[*`#]/g, "")}</p>
+        <p className="card-desc">{plainText(p.description)}</p>
         <div className="card-tags">
           {p.tags.map((t) => (
             <span key={t} className="chip">
