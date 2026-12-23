@@ -264,7 +264,6 @@ function App() {
         {route.name === "detail" && (
           <ProjectDetail
             id={route.id}
-            projects={projects}
             liked={liked}
             onToggleLike={toggleLike}
             onAuthor={(name) => {

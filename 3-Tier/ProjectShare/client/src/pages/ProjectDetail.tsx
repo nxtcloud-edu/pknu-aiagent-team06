@@ -14,14 +14,13 @@ const TABS: [Tab, string][] = [
 
 interface Props {
   id: number;
-  projects: Project[];
   liked: number[];
   onToggleLike: (p: Project) => Promise<number | null>;
   onAuthor: (name: string) => void;
   onDeleted: () => void;
 }
 
-export default function ProjectDetail({ id, projects, liked, onToggleLike, onAuthor, onDeleted }: Props) {
+export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDeleted }: Props) {
   const [project, setProject] = useState<Project | null>(null);
   const [status, setStatus] = useState<"loading" | "ok" | "notfound" | "error">("loading");
   const [tab, setTab] = useState<Tab>("intro");
@@ -63,16 +62,6 @@ export default function ProjectDetail({ id, projects, liked, onToggleLike, onAut
     [project],
   );
   const htmlDemos = (project?.files ?? []).filter((f) => f.kind === "html");
-
-  // 같은 카테고리 + 겹치는 기술이 많은 순, 같으면 좋아요 순
-  const related = useMemo(() => {
-    if (!project) return [];
-    const overlap = (p: Project) => p.tags.filter((t) => project.tags.includes(t)).length;
-    return projects
-      .filter((p) => p.id !== project.id && (p.category === project.category || overlap(p) > 0))
-      .sort((a, b) => overlap(b) - overlap(a) || b.likes - a.likes)
-      .slice(0, 3);
-  }, [project, projects]);
 
   if (status === "loading") return <p className="status">불러오는 중...</p>;
   if (status === "notfound" || status === "error" || !project) {
@@ -335,23 +324,6 @@ export default function ProjectDetail({ id, projects, liked, onToggleLike, onAut
             </div>
           </div>
 
-          <div className="panel">
-            <h3>관련 프로젝트</h3>
-            {related.length === 0 ? (
-              <p className="muted">관련 프로젝트가 없습니다.</p>
-            ) : (
-              related.map((p) => (
-                <div key={p.id} className="rank-item" onClick={() => go(`/projects/${p.id}`)}>
-                  <Thumb p={p} small />
-                  <div className="rank-info">
-                    <strong>{p.title}</strong>
-                    <div className="muted">{p.category} · {p.tags[0] ?? ""}</div>
-                  </div>
-                  <span className="muted">♡ {p.likes}</span>
-                </div>
-              ))
-            )}
-          </div>
         </aside>
       </div>
     </div>
