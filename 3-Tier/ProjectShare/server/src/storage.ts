@@ -28,6 +28,8 @@ export interface StoredFile {
 export const PART_SIZE = 8 * 1024 * 1024;
 export const MAX_FILE_SIZE = 500 * 1024 * 1024;
 export const MAX_FILES = 10;
+/** 화면에서 바로 보여줄 텍스트(.md) 파일의 최대 크기 */
+export const MAX_TEXT_PREVIEW = 512 * 1024;
 
 const TYPES: Record<string, { kind: FileKind; type: string }> = {
   mp4: { kind: "video", type: "video/mp4" },
@@ -68,6 +70,8 @@ export interface Storage {
   verifyToken(key: string, token: unknown): boolean;
   describe(key: string, name: string): Promise<StoredFile | null>;
   signUrl(file: StoredFile): Promise<string>;
+  /** 텍스트 파일 내용을 읽는다. 최대 크기를 넘으면 null */
+  readText(key: string, maxBytes: number): Promise<string | null>;
   deleteFiles(keys: string[]): Promise<void>;
 }
 
@@ -147,6 +151,11 @@ export function createStorage(bucket: string, region: string): Storage {
         }),
         { expiresIn: 3600 },
       );
+    },
+    async readText(key, maxBytes) {
+      const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      if (Number(res.ContentLength ?? 0) > maxBytes) return null;
+      return res.Body!.transformToString("utf-8");
     },
     async deleteFiles(keys) {
       await Promise.all(

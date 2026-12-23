@@ -9,6 +9,8 @@ import {
   KEY_PATTERN,
   PART_SIZE,
   MAX_FILES,
+  MAX_TEXT_PREVIEW,
+  extOf,
   kindOfName,
   StoredFile,
 } from "./storage";
@@ -112,6 +114,35 @@ app.get("/api/projects/popular", checkDB, async (req: Request, res: Response) =>
     res.status(500).json({ error: "인기 목록 조회 실패" });
   }
 });
+
+// 첨부한 마크다운(.md) 파일 내용 (상세 화면 탭에서 바로 보여주기 위함, 조회수에는 영향 없음)
+app.get(
+  "/api/projects/:id/files/:index/text",
+  checkDB,
+  requireStorage,
+  async (req: Request, res: Response) => {
+    try {
+      const id = parseId(req.params.id);
+      const index = Number(req.params.index);
+      if (id === null || !Number.isInteger(index) || index < 0) {
+        return res.status(400).json({ error: "유효하지 않은 요청입니다" });
+      }
+      const file = (await db.getProject(id))?.files?.[index];
+      if (!file) return res.status(404).json({ error: "파일을 찾을 수 없습니다" });
+      if (extOf(file.key) !== "md") {
+        return res.status(400).json({ error: "마크다운(.md) 파일만 미리 볼 수 있습니다" });
+      }
+      const text = await storage!.readText(file.key, MAX_TEXT_PREVIEW);
+      if (text === null) {
+        return res.status(413).json({ error: "파일이 커서 미리 볼 수 없습니다. 다운로드해서 확인하세요" });
+      }
+      res.json({ text });
+    } catch (error) {
+      console.error("파일 내용 조회 오류:", error);
+      res.status(500).json({ error: "파일 내용 조회 실패" });
+    }
+  },
+);
 
 // 프로젝트 상세 (조회할 때마다 조회수 +1)
 app.get("/api/projects/:id", checkDB, async (req: Request, res: Response) => {

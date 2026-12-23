@@ -4,6 +4,47 @@ import {
 } from "../shared";
 import { renderMarkdown, plainText } from "../markdown";
 
+/** 첨부한 .md 파일을 서버에서 읽어 마크다운으로 보여준다. 원본 다운로드 링크도 함께 둔다 */
+function MarkdownFile({ projectId, index, file }: { projectId: number; index: number; file: ProjectFile }) {
+  const [state, setState] = useState<{ text?: string; error?: string }>({});
+
+  useEffect(() => {
+    let alive = true;
+    setState({});
+    fetch(`${SERVER_URL}/api/projects/${projectId}/files/${index}/text`)
+      .then(async (res) => {
+        const data = await res.json();
+        if (!alive) return;
+        setState(res.ok ? { text: data.text } : { error: data.error || "내용을 불러오지 못했습니다" });
+      })
+      .catch(() => alive && setState({ error: "내용을 불러오지 못했습니다" }));
+    return () => {
+      alive = false;
+    };
+  }, [projectId, index, file.url]);
+
+  return (
+    <div className="md-file">
+      <div className="md-file-head">
+        <span className="file-icon kind-doc mini">{KIND_ICON.doc}</span>
+        <strong>{file.name}</strong>
+        <span className="muted">{formatSize(file.size)}</span>
+        <span className="spacer" />
+        <a href={file.url} target="_blank" rel="noreferrer noopener">원본 다운로드 ↓</a>
+      </div>
+      <div className="md-file-body">
+        {state.text !== undefined ? (
+          renderMarkdown(state.text)
+        ) : state.error ? (
+          <p className="muted">{state.error}</p>
+        ) : (
+          <p className="muted">불러오는 중...</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 type Tab = "intro" | "tech" | "design" | "run";
 const TABS: [Tab, string][] = [
   ["intro", "소개"],
@@ -110,6 +151,11 @@ export default function ProjectDetail({ id, liked, onToggleLike, onAuthor, onDel
   };
   // 이미지·동영상은 화면에서 바로 보여주고, 그 밖의 파일은 링크로 보여준다
   const renderTabFile = (f: ProjectFile) => {
+    if (f.kind === "doc" && f.name.toLowerCase().endsWith(".md")) {
+      // renderTabFile은 프로젝트를 불러온 뒤에만 호출된다
+      const p = project!;
+      return <MarkdownFile key={f.url} projectId={p.id} index={p.files.indexOf(f)} file={f} />;
+    }
     if (f.kind === "image") {
       return (
         <a key={f.url} className="tab-media" href={f.url} target="_blank" rel="noreferrer noopener">
