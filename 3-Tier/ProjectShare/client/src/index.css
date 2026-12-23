@@ -807,3 +807,15 @@ button:disabled {
 .viewer:-webkit-full-screen { width: 100vw; height: 100vh; aspect-ratio: auto; border-radius: 0; }
 .viewer.pseudo-full { position: fixed; inset: 0; z-index: 1000; aspect-ratio: auto; border-radius: 0; }
 .viewer:fullscreen .viewer-fill.zoomable, .viewer.pseudo-full .viewer-fill.zoomable { cursor: zoom-out; }
+
+/* ── 파일 표시 순서 / 대표 이미지 ── */
+.file-opts { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 13px; flex-wrap: wrap; }
+.file-opts label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.order-input { width: 58px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 13px; text-align: center; }
+.order-input:focus { outline: 2px solid rgba(79, 70, 229, 0.35); border-color: var(--primary); }
+.cover-btn { background: white; border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; font-size: 12px; border-radius: 999px; }
+.cover-btn:hover { border-color: var(--primary); color: var(--primary); }
+.cover-btn.on { background: #fff7e0; border-color: #f59e0b; color: #b45309; }
+.order-preview { padding: 10px 14px; border-top: 1px solid var(--border); font-size: 13px; }
+.order-preview ol { margin: 6px 0 0; padding-left: 20px; }
+.order-preview li { word-break: break-all; }

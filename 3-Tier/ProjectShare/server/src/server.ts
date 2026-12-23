@@ -33,6 +33,7 @@ const publicProject = async (p: Project) => ({
       name: f.name,
       size: f.size,
       kind: f.kind,
+      cover: f.cover === true,
       url: storage ? await storage.signUrl(f) : "",
     })),
   ),
@@ -177,7 +178,17 @@ app.post("/api/projects", checkDB, async (req: Request, res: Response) => {
       if (!stored) {
         return res.status(400).json({ error: `업로드가 완료되지 않은 파일입니다: ${name}` });
       }
+      if (f.cover === true) {
+        if (stored.kind !== "image") {
+          return res.status(400).json({ error: "대표 이미지는 이미지 파일만 지정할 수 있습니다" });
+        }
+        stored.cover = true;
+      }
       files.push(stored);
+    }
+    // 파일은 보낸 순서 그대로 저장되며, 이 순서가 상세 화면의 표시 순서가 된다
+    if (files.filter((f) => f.cover).length > 1) {
+      return res.status(400).json({ error: "대표 이미지는 1개만 지정할 수 있습니다" });
     }
 
     const id = await db.insertProject(result.value, files);

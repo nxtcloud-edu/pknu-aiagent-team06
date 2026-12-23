@@ -12,6 +12,7 @@ export interface ProjectFile {
   size: number;
   kind: FileKind;
   url: string;
+  cover?: boolean;
 }
 
 export interface Project {
@@ -84,9 +85,12 @@ export const timeAgo = (iso: string): string => {
   return `${Math.floor(sec / 86400)}일 전`;
 };
 
-/** 카드/목록용 대표 이미지: 직접 지정한 썸네일 > 첨부 이미지 첫 장 */
+/** 카드/목록용 대표 이미지: 썸네일 주소 > 대표로 고른 이미지 > 표시 순서상 첫 이미지 */
 export const coverUrl = (p: Project): string =>
-  p.thumbnailUrl || p.files.find((f) => f.kind === "image")?.url || "";
+  p.thumbnailUrl ||
+  p.files.find((f) => f.kind === "image" && f.cover)?.url ||
+  p.files.find((f) => f.kind === "image")?.url ||
+  "";
 
 export function Thumb({ p, small }: { p: Project; small?: boolean }): ReactNode {
   const cls = `thumb cat-${CATEGORIES.indexOf(p.category)} ${small ? "small" : ""}`;

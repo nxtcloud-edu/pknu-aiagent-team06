@@ -11,7 +11,26 @@ interface Item {
   size: number;
   kind: FileKind;
   snap: UploadSnapshot;
+  /** 상세 화면 표시 순서(선택 입력). 비어 있으면 업로드한 순서를 따른다 */
+  order: string;
 }
+
+// 상세 화면 갤러리에 나오는 파일 종류 (PDF/문서는 "설계 및 구조" 탭에 별도 표시)
+const GALLERY_KINDS: FileKind[] = ["video", "image", "html"];
+
+/** 순서를 입력한 파일이 먼저(작은 숫자 순), 나머지는 업로드한 순서대로. 같은 숫자는 업로드 순 */
+const sortByDisplayOrder = (list: Item[]): Item[] => {
+  const rank = (it: Item) =>
+    it.order && GALLERY_KINDS.includes(it.kind) ? Number(it.order) : Infinity;
+  return list
+    .map((it, idx) => ({ it, idx }))
+    .sort((a, b) => {
+      const ra = rank(a.it);
+      const rb = rank(b.it);
+      return ra === rb ? a.idx - b.idx : ra < rb ? -1 : 1;
+    })
+    .map((x) => x.it);
+};
 
 interface Props {
   onCancel: () => void;
@@ -30,6 +49,8 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   const [repoUrl, setRepoUrl] = useState("");
   const [demoUrl, setDemoUrl] = useState("");
   const [items, setItems] = useState<Item[]>([]);
+  // 대표 이미지로 직접 고른 파일 (null이면 표시 순서상 첫 이미지가 자동으로 쓰인다)
+  const [coverId, setCoverId] = useState<number | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -72,7 +93,7 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
       }
       count++;
       const id = nextItemId++;
-      const item: Item = { id, name: f.name, size: f.size, kind, snap: { status: "uploading", loaded: 0 } };
+      const item: Item = { id, name: f.name, size: f.size, kind, order: "", snap: { status: "uploading", loaded: 0 } };
       added.push(item);
       uploaders.current.set(
         id,
@@ -95,6 +116,12 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
     void uploaders.current.get(id)?.cancel();
     uploaders.current.delete(id);
     setItems((prev) => prev.filter((it) => it.id !== id));
+    setCoverId((c) => (c === id ? null : c));
+  };
+
+  const setOrder = (id: number, value: string) => {
+    const digits = value.replace(/\D/g, "").slice(0, 2); // 1~99
+    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, order: digits === "0" ? "" : digits } : it)));
   };
 
   const onDrop = (e: DragEvent) => {
@@ -179,7 +206,13 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title, description, author, category, tags, repoUrl, demoUrl,
-          files: items.map((i) => ({ name: i.name, key: i.snap.result!.key, token: i.snap.result!.token })),
+          // 표시 순서대로 보내면 서버가 그 순서로 저장한다
+          files: sortByDisplayOrder(items).map((i) => ({
+            name: i.name,
+            key: i.snap.result!.key,
+            token: i.snap.result!.token,
+            ...(i.id === coverId ? { cover: true } : {}),
+          })),
         }),
       });
       const data = await res.json();
@@ -199,6 +232,9 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
   };
 
   const totalSize = items.reduce((n, i) => n + i.size, 0);
+  const ordered = sortByDisplayOrder(items);
+  const galleryItems = ordered.filter((i) => GALLERY_KINDS.includes(i.kind));
+  const effectiveCoverId = coverId ?? ordered.find((i) => i.kind === "image")?.id ?? null;
 
   const statusText = (i: Item) => {
     const pct = Math.min(100, Math.round((i.snap.loaded / i.size) * 100));
@@ -365,6 +401,32 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
                       <div className="file-info">
                         <strong>{i.name}</strong>
                         <div className="muted">{statusText(i)}</div>
+                        {GALLERY_KINDS.includes(i.kind) && (
+                          <div className="file-opts">
+                            <label>
+                              표시 순서
+                              <input
+                                className="order-input"
+                                inputMode="numeric"
+                                placeholder="자동"
+                                aria-label={`${i.name} 표시 순서`}
+                                value={i.order}
+                                onChange={(e) => setOrder(i.id, e.target.value)}
+                              />
+                            </label>
+                            {i.kind === "image" && (
+                              <button
+                                type="button"
+                                className={`cover-btn ${effectiveCoverId === i.id ? "on" : ""}`}
+                                aria-pressed={coverId === i.id}
+                                title={coverId === i.id ? "대표 이미지 선택 해제 (첫 이미지가 자동으로 쓰입니다)" : "목록 카드에 쓸 대표 이미지로 선택"}
+                                onClick={() => setCoverId(coverId === i.id ? null : i.id)}
+                              >
+                                {effectiveCoverId === i.id ? "★ 대표 이미지" : "☆ 대표로 선택"}
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {(i.snap.status === "uploading" || i.snap.status === "paused") && (
                           <div className="progress"><div style={{ width: `${pct}%` }} /></div>
                         )}
@@ -380,6 +442,16 @@ export default function ProjectNew({ onCancel, onCreated }: Props) {
                     </div>
                   );
                 })}
+                {galleryItems.length > 1 && (
+                  <div className="order-preview">
+                    <span className="muted">상세 화면 순서</span>
+                    <ol>
+                      {galleryItems.map((i) => (
+                        <li key={i.id}>{i.name}</li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
                 <div className="file-total">
                   <span className="muted">총 {items.length}개 파일 ({formatSize(totalSize)})</span>
                   <button type="button" className="outline-button" onClick={() => openPicker("")}>＋ 파일 추가</button>
